@@ -630,7 +630,7 @@ def send_status_message(schedule, state, now):
     if no_changes:
         lines.extend(["", "🟢 <b>Планових вимкнень і перемикань за графіком немає.</b>"])
     lines.extend(["", f"📅 <b>{date_label}</b>", "",
-                  'Детальний графік для вашої черги — <a href="https://svitlo-ua.vercel.app/poltava"><b>Світло.ua · Полтавщина</b></a>'])
+                  'Детальний графік для вашої черги — <a href="https://prosvitlo.pp.ua/poltava"><b>ПроСвітло · Полтавщина</b></a>'])
     text = "\n".join(lines)
 
     payload = json.dumps({
@@ -642,7 +642,7 @@ def send_status_message(schedule, state, now):
             "inline_keyboard": [[
                 {
                     "text": "⚡ Переглянути графіки",
-                    "url": "https://svitlo-ua.vercel.app/poltava",
+                    "url": "https://prosvitlo.pp.ua/poltava",
                 }
             ]]
         },
@@ -769,7 +769,7 @@ def send_test_messages(schedule, state, now):
             "reply_markup": {
                 "inline_keyboard": [[{
                     "text": "⚡ Переглянути графіки",
-                    "url": "https://svitlo-ua.vercel.app/poltava",
+                    "url": "https://prosvitlo.pp.ua/poltava",
                 }]]
             },
         }).encode("utf-8")
