@@ -24,6 +24,13 @@ def respond(handler, status, value):
     handler.wfile.write(body)
 
 
+def load_userbot():
+    spec = importlib.util.spec_from_file_location("telegram_userbot", SCRIPTS / "telegram-userbot.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def load_admin():
     spec = importlib.util.spec_from_file_location("telegram_admin", SCRIPTS / "telegram-admin.py")
     module = importlib.util.module_from_spec(spec)
@@ -59,18 +66,19 @@ class handler(BaseHTTPRequestHandler):
                 (update.get("callback_query") or {}).get("from", {}).get("id")
                 or (update.get("message") or {}).get("from", {}).get("id")
             )
-            if sender != ADMIN_ID:
-                respond(self, 200, {"ok": True, "ignored": True})
+            if sender == ADMIN_ID:
+                os.environ["TELEGRAM_UPDATE_JSON"] = json.dumps(update, ensure_ascii=False)
+                old_argv = sys.argv
+                try:
+                    sys.argv = ["telegram-admin.py"]
+                    load_admin().main()
+                finally:
+                    sys.argv = old_argv
+                    os.environ.pop("TELEGRAM_UPDATE_JSON", None)
+                respond(self, 200, {"ok": True, "route": "admin"})
                 return
-            os.environ["TELEGRAM_UPDATE_JSON"] = json.dumps(update, ensure_ascii=False)
-            old_argv = sys.argv
-            try:
-                sys.argv = ["telegram-admin.py"]
-                load_admin().main()
-            finally:
-                sys.argv = old_argv
-                os.environ.pop("TELEGRAM_UPDATE_JSON", None)
-            respond(self, 200, {"ok": True})
+            result = load_userbot().main(update)
+            respond(self, 200, {"ok": True, **(result or {}), "route": "users"})
         except Exception as error:
             print("Telegram admin webhook failed:", traceback.format_exc())
             respond(self, 500, {"ok": False, "error": str(error)[:400]})
