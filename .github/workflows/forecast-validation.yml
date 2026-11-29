@@ -9,6 +9,8 @@ on:
       - "api/telegram-cron-worker.py"
       - "scripts/telegram-schedules.py"
       - "scripts/test_telegram_schedules.py"
+      - "scripts/telegram-editorial.py"
+      - "scripts/test_telegram_editorial.py"
       - ".github/workflows/forecast-validation.yml"
 
 permissions:

@@ -131,6 +131,13 @@ class EditorialFilterTests(unittest.TestCase):
         )
         self.assertTrue(editorial.relevant_post("suspilnepoltava", text, "local"))
 
+    def test_rejects_unrelated_transport_fare_news(self):
+        text = (
+            "У Полтаві підвищать тариф на проїзд у громадському транспорті. "
+            "Рішення ухвалили на засіданні виконкому."
+        )
+        self.assertFalse(editorial.relevant_post("suspilnepoltava", text, "local"))
+
     def test_rejects_generic_domestic_political_announcement(self):
         text = (
             "Провів нараду з керівниками областей щодо внутрішніх питань. "
