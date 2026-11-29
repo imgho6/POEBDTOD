@@ -13,11 +13,13 @@ from zoneinfo import ZoneInfo
 from PIL import Image, ImageDraw, ImageFont
 
 try:
-    from bot_db import record_publication, mark_deleted, record_error
+    from bot_db import record_publication, mark_deleted, record_error, load_runtime_state, save_runtime_state
 except ImportError:
     def record_publication(*args, **kwargs): return False
     def mark_deleted(*args, **kwargs): return False
     def record_error(*args, **kwargs): return False
+    def load_runtime_state(key, default=None): return default
+    def save_runtime_state(key, value): return False
 
 ROOT = Path("public/data/schedules")
 STATE_PATH = Path(os.environ.get("TELEGRAM_STATE_PATH", str(ROOT / "telegram-state.json")))
@@ -48,6 +50,9 @@ def font(size, bold=False):
     return ImageFont.load_default()
 
 def load_state():
+    if os.environ.get("VERCEL"):
+        value = load_runtime_state("telegram-schedules", {"entries": {}})
+        return value if isinstance(value, dict) else {"entries": {}}
     try:
         data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {"entries": {}}
@@ -55,6 +60,9 @@ def load_state():
         return {"entries": {}}
 
 def save_state(state):
+    if os.environ.get("VERCEL"):
+        save_runtime_state("telegram-schedules", state)
+        return
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
     STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
