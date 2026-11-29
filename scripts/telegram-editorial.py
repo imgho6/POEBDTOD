@@ -278,12 +278,23 @@ def article_url(post):
 
 
 def classify_news(handle, text, category):
-    """На старті не відсіюємо новини за тематикою: беремо свіжі дописи джерел."""
+    """Відсіює службові повідомлення про повітряні тривоги, решту новин не обмежує."""
     title, body = news_parts(text)
     if not title:
         return {"relevant": False, "relevance": 0, "importance": 0}
-    # Джерела вже задані у SOURCES. Поки не вводимо тематичні та політичні
-    # фільтри: користувач оцінить реальні публікації й дасть зворотний зв'язок.
+
+    # Не публікуємо короткі районні статуси на кшталт
+    # «Кременчуцький район – відбій повітряної тривоги».
+    # Це не забороняє звичайні новини, де тривога лише згадується побіжно.
+    alert_status = re.search(
+        r"(?:повітрян\w*\s+тривог\w*|відбій\s+(?:повітрян\w*\s+)?тривог\w*)",
+        title.casefold(),
+    )
+    if alert_status:
+        return {"relevant": False, "relevance": 0, "importance": 0}
+
+    # Поки не вводимо інші тематичні фільтри: користувач оцінить новини
+    # на практиці й дасть зворотний зв'язок.
     relevance = 50 if category == "local" else 40
     importance = 50 if category == "local" else 35
     return {"relevant": True, "relevance": relevance, "importance": importance}
