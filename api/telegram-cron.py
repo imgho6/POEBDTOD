@@ -1,0 +1,274 @@
+"""Authenticated Vercel entrypoint for the complete PoltavaLight bot cycle."""
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+import time
+import traceback
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+os.environ.setdefault("TELEGRAM_SCHEDULES_DIR", "/tmp/poltava-schedules")
+os.environ.setdefault("TELEGRAM_STATE_PATH", "/tmp/poltava-schedules/telegram-state.json")
+os.environ.setdefault("TELEGRAM_MONITOR_STATE_PATH", "/tmp/poltava-schedules/monitor-state.json")
+os.environ.setdefault("TELEGRAM_CHAT_ID", "@PoltavaLight")
+os.environ.setdefault("TELEGRAM_BOUNDARY_ADVANCE_SECONDS", "900")
+os.environ.setdefault("TELEGRAM_SKIP_TESTS", "1")
+KYIV = ZoneInfo("Europe/Kyiv")
+SCHEDULE_DIR = Path(os.environ["TELEGRAM_SCHEDULES_DIR"])
+UPSTREAM = "https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Poltavaoblenergo.json"
+
+
+def json_response(handler, status, payload):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def load_module(name, filename):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def bot_db():
+    import bot_db as database
+    return database
+
+
+def source_date(timestamp):
+    return datetime.fromtimestamp(int(timestamp), KYIV).date().isoformat()
+
+
+def expand_hour(value, previous=None):
+    if value == "yes":
+        return ["on", "on"]
+    if value == "no":
+        return ["off", "off"]
+    if value == "first":
+        return ["off", "on"]
+    if value == "second":
+        return ["on", "off"]
+    if value == "mfirst":
+        return ["switching", "on"]
+    if value == "msecond":
+        previous_second = expand_hour(previous)[1] if previous else "on"
+        return ["off" if previous_second == "off" else "on", "switching"]
+    raise ValueError("Unknown outage status in upstream schedule: " + str(value))
+
+
+def convert_payload(payload, date_key):
+    data = payload.get("fact", {}).get("data", {})
+    timestamp = next((key for key in data if source_date(key) == date_key), None)
+    if not timestamp:
+        raise ValueError("Upstream schedule not published for " + date_key)
+    source_queues = data[timestamp]
+    queues = {}
+    for group in range(1, 7):
+        for sub in (1, 2):
+            name = f"{group}.{sub}"
+            source = source_queues.get("GPV" + name)
+            if not isinstance(source, dict):
+                raise ValueError("Missing queue " + name + " for " + date_key)
+            slots = []
+            for hour in range(1, 25):
+                slots.extend(expand_hour(source.get(str(hour)), source.get(str(hour - 1)) if hour > 1 else None))
+            if len(slots) != 48:
+                raise ValueError("Invalid slot count for " + name)
+            queues[name] = slots
+    return {
+        "date": date_key,
+        "fetchedAt": payload.get("lastUpdated") or datetime.now(KYIV).isoformat(),
+        "queues": queues,
+        "source": "OE_OUTAGE_DATA",
+    }
+
+
+def persist_schedule(schedule):
+    SCHEDULE_DIR.mkdir(parents=True, exist_ok=True)
+    path = SCHEDULE_DIR / (schedule["date"] + ".json")
+    path.write_text(json.dumps(schedule, ensure_ascii=False), encoding="utf-8")
+    bot_db().save_runtime_state("schedule:" + schedule["date"], schedule)
+
+
+def restore_schedule_cache(dates):
+    SCHEDULE_DIR.mkdir(parents=True, exist_ok=True)
+    db = bot_db()
+    restored = 0
+    for date_key in dates:
+        value = db.load_runtime_state("schedule:" + date_key, None)
+        if isinstance(value, dict) and value.get("date") == date_key:
+            (SCHEDULE_DIR / (date_key + ".json")).write_text(
+                json.dumps(value, ensure_ascii=False), encoding="utf-8"
+            )
+            restored += 1
+    return restored
+
+
+def refresh_schedules(dates):
+    url = urllib.parse.urlsplit(UPSTREAM)
+    query = urllib.parse.parse_qsl(url.query, keep_blank_values=True)
+    query.append(("_cacheBust", str(int(time.time() * 1000))))
+    request_url = urllib.parse.urlunsplit((url.scheme, url.netloc, url.path, urllib.parse.urlencode(query), url.fragment))
+    request = urllib.request.Request(
+        request_url,
+        headers={"User-Agent": "PoltavaLight-Vercel/1.0", "Cache-Control": "no-cache", "Pragma": "no-cache"},
+    )
+    with urllib.request.urlopen(request, timeout=18) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    updated = 0
+    for date_key in dates:
+        try:
+            persist_schedule(convert_payload(payload, date_key))
+            updated += 1
+        except ValueError as error:
+            print("Schedule unavailable:", str(error))
+            bot_db().delete_runtime_state("schedule:" + date_key)
+            (SCHEDULE_DIR / (date_key + ".json")).unlink(missing_ok=True)
+    if not updated:
+        raise RuntimeError("Upstream returned no valid schedules for today or tomorrow")
+    return updated
+
+
+def call_script(name, filename, args=None):
+    module = load_module(name, filename)
+    old_argv = sys.argv
+    try:
+        sys.argv = [filename] + (args or [])
+        module.main()
+    finally:
+        sys.argv = old_argv
+
+
+def module_enabled(admin, key):
+    return bool(admin.is_enabled(key))
+
+
+def run_cycle():
+    started = datetime.now(KYIV)
+    now = started
+    dates = [now.date().isoformat(), (now.date() + timedelta(days=1)).isoformat()]
+    db = bot_db()
+    restored = restore_schedule_cache(dates)
+    refresh_status = "success"
+    try:
+        updated = refresh_schedules(dates)
+    except Exception as error:
+        refresh_status = "failure"
+        updated = 0
+        print("Schedule refresh failed; using durable Neon cache:", str(error))
+    admin = load_module("telegram_admin", "telegram-admin.py")
+    results = {}
+
+    if refresh_status == "success" and module_enabled(admin, "schedules"):
+        try:
+            call_script("telegram_schedules_publish", "telegram-schedules.py")
+            results["schedule_publish"] = "success"
+        except Exception as error:
+            results["schedule_publish"] = "failure"
+            print("Schedule-change publication failed:", str(error))
+    else:
+        results["schedule_publish"] = "skipped"
+
+    try:
+        if module_enabled(admin, "schedules"):
+            call_script("telegram_schedules_status", "telegram-schedules.py", ["--status-only"])
+            results["status_forecast"] = "success"
+        else:
+            results["status_forecast"] = "skipped"
+    except Exception as error:
+        results["status_forecast"] = "failure"
+        print("Half-hour forecast failed:", str(error))
+
+    try:
+        if module_enabled(admin, "news"):
+            call_script("telegram_editorial", "telegram-editorial.py")
+            results["editorial"] = "success"
+        else:
+            results["editorial"] = "skipped"
+    except Exception as error:
+        results["editorial"] = "failure"
+        print("Editorial module failed:", str(error))
+
+    try:
+        admin.dispatch_due()
+        results["scheduled_posts"] = "success"
+    except Exception as error:
+        results["scheduled_posts"] = "failure"
+        print("Scheduled posts failed:", str(error))
+
+    try:
+        if module_enabled(admin, "monitor"):
+            os.environ["TELEGRAM_CHAT_ID"] = "-1003570758649"
+            os.environ["REFRESH_STATUS"] = refresh_status
+            os.environ["SCHEDULE_PUBLISH_STATUS"] = results["schedule_publish"]
+            os.environ["EDITORIAL_STATUS"] = results["editorial"]
+            os.environ["SCHEDULE_PUBLISH_RESULT"] = (
+                "published" if results["schedule_publish"] == "success" else "no-change"
+            )
+            os.environ["WORKFLOW_EVENT_NAME"] = "vercel-cron"
+            call_script("telegram_monitor", "telegram-monitor.py")
+            results["monitor"] = "success"
+        else:
+            results["monitor"] = "skipped"
+    except Exception as error:
+        results["monitor"] = "failure"
+        print("Monitoring failed:", str(error))
+    finally:
+        os.environ["TELEGRAM_CHAT_ID"] = "@PoltavaLight"
+
+    completed = datetime.now(KYIV)
+    db.save_runtime_state("vercel-scheduler-heartbeat", {
+        "startedAt": started.isoformat(),
+        "completedAt": completed.isoformat(),
+        "refresh": refresh_status,
+        "cacheRestored": restored,
+        "schedulesUpdated": updated,
+        "tasks": results,
+    })
+    return {
+        "ok": all(value not in ("failure",) for value in results.values()),
+        "startedAt": started.isoformat(),
+        "completedAt": completed.isoformat(),
+        "refresh": refresh_status,
+        "cacheRestored": restored,
+        "schedulesUpdated": updated,
+        "tasks": results,
+    }
+
+
+class handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        try:
+            heartbeat = bot_db().load_runtime_state("vercel-scheduler-heartbeat", None)
+            json_response(self, 200, {"ok": True, "service": "poltava-light-scheduler", "lastRun": heartbeat})
+        except Exception as error:
+            json_response(self, 503, {"ok": False, "error": str(error)[:300]})
+
+    def do_POST(self):
+        secret = os.environ.get("CRON_SECRET", "")
+        if not secret or self.headers.get("Authorization") != "Bearer " + secret:
+            json_response(self, 401, {"ok": False, "error": "Unauthorized"})
+            return
+        try:
+            result = run_cycle()
+            json_response(self, 200 if result["ok"] else 207, result)
+        except Exception as error:
+            print("Fatal scheduler error:", traceback.format_exc())
+            json_response(self, 500, {"ok": False, "error": str(error)[:500]})
+
+    def log_message(self, fmt, *args):
+        print("[telegram-cron]", fmt % args)
