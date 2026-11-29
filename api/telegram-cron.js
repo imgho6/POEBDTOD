@@ -1,10 +1,25 @@
 import { waitUntil } from "@vercel/functions";
 
-export default function handler(req, res) {
+export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
+  const host = process.env.VERCEL_URL;
+  if (!host) return res.status(500).json({ ok: false, error: "VERCEL_URL is unavailable" });
+  const workerUrl = `https://${host}/api/telegram-cron-worker`;
+
+  if (req.method === "GET") {
+    try {
+      const response = await fetch(workerUrl);
+      const body = await response.text();
+      res.status(response.status);
+      res.setHeader("Content-Type", response.headers.get("content-type") || "application/json");
+      return res.send(body);
+    } catch (error) {
+      return res.status(502).json({ ok: false, error: "Could not read scheduler heartbeat" });
+    }
+  }
 
   if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
+    res.setHeader("Allow", "GET, POST");
     return res.status(405).json({ ok: false, error: "method_not_allowed" });
   }
 
@@ -13,10 +28,7 @@ export default function handler(req, res) {
     return res.status(401).json({ ok: false, error: "Unauthorized" });
   }
 
-  const host = process.env.VERCEL_URL;
-  if (!host) return res.status(500).json({ ok: false, error: "VERCEL_URL is unavailable" });
-
-  const task = fetch(`https://${host}/api/telegram-cron-worker`, {
+  const task = fetch(workerUrl, {
     method: "POST",
     headers: { Authorization: `Bearer ${secret}` },
     signal: AbortSignal.timeout(65_000),
