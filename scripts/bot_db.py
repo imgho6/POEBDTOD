@@ -257,38 +257,61 @@ def record_monitor_check(component, check_name, status, duration_ms=None, detail
 
 
 def load_runtime_state(key, default=None):
-    """Read durable JSON state from Neon. Raises if Neon is unavailable."""
+    """Read durable JSON state from Neon; fail closed if the database is unavailable."""
+    value = default
+    failure = None
     with connection() as conn:
         if conn is None:
-            raise RuntimeError("NEON_DATABASE_URL and psycopg are required for runtime state")
-        row = conn.execute(
-            "SELECT state_value FROM bot_runtime_state WHERE state_key = %s",
-            (key,),
-        ).fetchone()
-        return row[0] if row else default
+            failure = RuntimeError("NEON_DATABASE_URL and psycopg are required for runtime state")
+        else:
+            try:
+                row = conn.execute(
+                    "SELECT state_value FROM bot_runtime_state WHERE state_key = %s",
+                    (key,),
+                ).fetchone()
+                value = row[0] if row else default
+            except Exception as error:
+                failure = error
+    if failure:
+        raise RuntimeError(f"Could not load runtime state {key}: {failure}") from failure
+    return value
 
 
 def save_runtime_state(key, value):
-    """Persist JSON-compatible scheduler state in Neon."""
+    """Persist JSON-compatible scheduler state in Neon; fail closed on errors."""
+    failure = None
     with connection() as conn:
         if conn is None:
-            raise RuntimeError("NEON_DATABASE_URL and psycopg are required for runtime state")
-        from psycopg.types.json import Jsonb
-        conn.execute(
-            """
-            INSERT INTO bot_runtime_state (state_key, state_value, updated_at)
-            VALUES (%s, %s, NOW())
-            ON CONFLICT (state_key)
-            DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = NOW()
-            """,
-            (key, Jsonb(value)),
-        )
-        return True
+            failure = RuntimeError("NEON_DATABASE_URL and psycopg are required for runtime state")
+        else:
+            try:
+                from psycopg.types.json import Jsonb
+                conn.execute(
+                    """
+                    INSERT INTO bot_runtime_state (state_key, state_value, updated_at)
+                    VALUES (%s, %s, NOW())
+                    ON CONFLICT (state_key)
+                    DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = NOW()
+                    """,
+                    (key, Jsonb(value)),
+                )
+            except Exception as error:
+                failure = error
+    if failure:
+        raise RuntimeError(f"Could not save runtime state {key}: {failure}") from failure
+    return True
 
 
 def delete_runtime_state(key):
+    failure = None
     with connection() as conn:
         if conn is None:
-            raise RuntimeError("NEON_DATABASE_URL and psycopg are required for runtime state")
-        conn.execute("DELETE FROM bot_runtime_state WHERE state_key = %s", (key,))
-        return True
+            failure = RuntimeError("NEON_DATABASE_URL and psycopg are required for runtime state")
+        else:
+            try:
+                conn.execute("DELETE FROM bot_runtime_state WHERE state_key = %s", (key,))
+            except Exception as error:
+                failure = error
+    if failure:
+        raise RuntimeError(f"Could not delete runtime state {key}: {failure}") from failure
+    return True
