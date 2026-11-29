@@ -282,7 +282,6 @@ def wait_for_forecast_boundary():
         seconds_until_boundary = 1800 - (
             (now.minute % 30) * 60 + now.second + now.microsecond / 1_000_000
         )
-    max_wait_seconds = 46
     if wait_seconds is not None:
         print(
             f"Fast forecast dispatch: waiting {seconds_until_boundary:.1f} s "
