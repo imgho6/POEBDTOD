@@ -278,53 +278,15 @@ def article_url(post):
 
 
 def classify_news(handle, text, category):
-    """Окремо оцінює зв'язок з електропостачанням і важливість новини."""
-    lowered = " ".join(text.casefold().split())
-    if any(term in lowered for term in EXCLUDE_TERMS):
-        return {"relevant": False, "relevance": 0, "importance": 0}
-
+    """На старті не відсіюємо новини за тематикою: беремо свіжі дописи джерел."""
     title, body = news_parts(text)
-    lead = " ".join([title or "", *body[:2]]).casefold()[:900]
-    power_hits = sum(
-        1 for term in POWER_TERMS
-        if (re.search(term, lead) if ".*" in term else term in lead)
-    )
-    if power_hits == 0:
+    if not title:
         return {"relevant": False, "relevance": 0, "importance": 0}
-
-    # Публікуємо лише новини з конкретною інформацією про графіки,
-    # черги або фактичне знеструмлення/відновлення. Побутові наслідки
-    # ГПВ (опалення, гуртожитки тощо) не є новинами для цього каналу.
-    direct_power_terms = (
-        "графік відключ", "графіки відключ", "погодинних відключ",
-        "черг відключ", "підчерг", "застосують гпв", "скасували гпв",
-        "аварійно знеструм", "знеструмлено", "без електропостач",
-        "відновили електропостач", "відновлюють електропостач",
-        "відключатимуть світло", "вимикатимуть світло",
-    )
-    if not any(term in lead for term in direct_power_terms):
-        return {"relevant": False, "relevance": 0, "importance": 0}
-
-    is_local = any(term in lowered for term in LOCAL_TERMS)
-    is_national = any(re.search(term, lowered) for term in NATIONAL_SCOPE_TERMS)
-    relevant = is_local if category == "local" else (is_local or is_national)
-    if not relevant:
-        return {"relevant": False, "relevance": min(100, power_hits * 25), "importance": 0}
-
-    relevance = min(100, 45 + power_hits * 12 + (20 if is_local else 0) + (10 if is_national else 0))
-    urgent_terms = (
-        "аварійн", "масован", "пошкоджен", "знеструмлен", "без електроенергі",
-        "відновлен", "обмеженн", "дефіцит", "екстрен", "скасуван", "застосуван",
-    )
-    impact_terms = (
-        "споживач", "побутов", "населен", "област", "громад", "черг",
-        "графік", "відключ", "електропостач",
-    )
-    urgency = sum(1 for term in urgent_terms if term in lead)
-    impact = sum(1 for term in impact_terms if term in lead)
-    importance = min(100, 25 + urgency * 14 + impact * 6 + (12 if is_local else 0))
+    # Джерела вже задані у SOURCES. Поки не вводимо тематичні та політичні
+    # фільтри: користувач оцінить реальні публікації й дасть зворотний зв'язок.
+    relevance = 50 if category == "local" else 40
+    importance = 50 if category == "local" else 35
     return {"relevant": True, "relevance": relevance, "importance": importance}
-
 
 def relevant_post(handle, text, category):
     return classify_news(handle, text, category)["relevant"]
