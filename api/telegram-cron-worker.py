@@ -244,9 +244,67 @@ def run_cycle():
     }
 
 
+def wait_for_forecast_boundary():
+    """
+    Align the fast worker to the next :00/:30 boundary.
+
+    Cron-job.org invokes once per minute. A request during :29 or :59 can
+    wait a short time so publication happens on the boundary instead of
+    after the full scheduler finishes. Calls just after the boundary are
+    accepted as a fallback; unrelated minute calls are skipped.
+    """
+    now = datetime.now(KYIV)
+    seconds_into_half_hour = (
+        (now.minute % 30) * 60 + now.second + now.microsecond / 1_000_000
+    )
+
+    # Fallback for a missed pre-trigger: allow the first 50 seconds after
+    # the boundary, but never let a stale invocation publish a later slot.
+    if seconds_into_half_hour <= 50:
+        print(
+            f"Fast forecast dispatch: {seconds_into_half_hour:.1f} s after "
+            "the half-hour boundary; publishing immediately."
+        )
+        return now
+
+    seconds_until_boundary = 1800 - seconds_into_half_hour
+    max_wait_seconds = 44
+    if seconds_until_boundary <= max_wait_seconds:
+        print(
+            f"Fast forecast dispatch: waiting {seconds_until_boundary:.1f} s "
+            "for the next :00/:30 boundary."
+        )
+        time.sleep(max(0, seconds_until_boundary))
+        aligned = datetime.now(KYIV)
+        print(
+            f"Fast forecast boundary reached at {aligned:%H:%M:%S} Europe/Kyiv."
+        )
+        return aligned
+
+    next_boundary = now.replace(
+        minute=(now.minute // 30) * 30, second=0, microsecond=0
+    ) + timedelta(minutes=30)
+    print(
+        f"Fast forecast skipped at {now:%H:%M:%S}; next boundary is "
+        f"{next_boundary:%H:%M:%S}, outside the dispatch window."
+    )
+    return None
+
+
 def run_fast_forecast():
-    """Швидка публікація прогнозу з уже збереженого кешу, без повного циклу."""
+    """Публікує прогноз окремо від повного циклу, синхронізуючись із :00/:30."""
     started = datetime.now(KYIV)
+    aligned = wait_for_forecast_boundary()
+    if aligned is None:
+        return {
+            "ok": True,
+            "skipped": "outside half-hour dispatch window",
+            "startedAt": started.isoformat(),
+        }
+
+    # Restore the newest cached schedule only after the boundary wait. The
+    # full worker gets time to refresh today's schedule while this worker waits.
+    started = aligned
     dates = [started.date().isoformat(), (started.date() + timedelta(days=1)).isoformat()]
     restored = restore_schedule_cache(dates)
     today_schedule = SCHEDULE_DIR / (dates[0] + ".json")
