@@ -62,6 +62,13 @@ def ensure_schema(conn):
             checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS bot_runtime_state (
+            state_key TEXT PRIMARY KEY,
+            state_value JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """,
         "CREATE INDEX IF NOT EXISTS bot_publications_published_at_idx ON bot_publications (published_at DESC)",
         "CREATE INDEX IF NOT EXISTS bot_publications_kind_idx ON bot_publications (kind, published_at DESC)",
         "CREATE INDEX IF NOT EXISTS bot_errors_created_at_idx ON bot_errors (created_at DESC)",
@@ -247,3 +254,41 @@ def record_monitor_check(component, check_name, status, duration_ms=None, detail
         except Exception as error:
             print(f"Не вдалося записати перевірку моніторингу в БД: {error}")
             return False
+
+
+def load_runtime_state(key, default=None):
+    """Read durable JSON state from Neon. Raises if Neon is unavailable."""
+    with connection() as conn:
+        if conn is None:
+            raise RuntimeError("NEON_DATABASE_URL and psycopg are required for runtime state")
+        row = conn.execute(
+            "SELECT state_value FROM bot_runtime_state WHERE state_key = %s",
+            (key,),
+        ).fetchone()
+        return row[0] if row else default
+
+
+def save_runtime_state(key, value):
+    """Persist JSON-compatible scheduler state in Neon."""
+    with connection() as conn:
+        if conn is None:
+            raise RuntimeError("NEON_DATABASE_URL and psycopg are required for runtime state")
+        from psycopg.types.json import Jsonb
+        conn.execute(
+            """
+            INSERT INTO bot_runtime_state (state_key, state_value, updated_at)
+            VALUES (%s, %s, NOW())
+            ON CONFLICT (state_key)
+            DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = NOW()
+            """,
+            (key, Jsonb(value)),
+        )
+        return True
+
+
+def delete_runtime_state(key):
+    with connection() as conn:
+        if conn is None:
+            raise RuntimeError("NEON_DATABASE_URL and psycopg are required for runtime state")
+        conn.execute("DELETE FROM bot_runtime_state WHERE state_key = %s", (key,))
+        return True
