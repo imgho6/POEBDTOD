@@ -664,6 +664,42 @@ def process_callback(update):
             telegram("sendMessage", {"chat_id": ADMIN_ID, "text": f"🗓 Заплановано на {when:%d.%m.%Y о %H:%M} за Києвом.", "reply_markup": {"inline_keyboard": [[{"text": "🗓 Переглянути розклад", "callback_data": "posts"}], [{"text": "➕ Новий допис", "callback_data": "compose"}]]}})
 
 
+def replace_old_channel_links(conn):
+    """Replace legacy website links in every tracked public-channel publication."""
+    rows = conn.execute(
+        """
+        SELECT id, message_id, body
+        FROM bot_publications
+        WHERE chat_id = %s
+          AND deleted_at IS NULL
+          AND body LIKE %s
+        ORDER BY published_at
+        """,
+        (PUBLIC_CHANNEL, "%svitlo-ua.vercel.app%"),
+    ).fetchall()
+    updated = 0
+    failed = []
+    for publication_id, message_id, body in rows:
+        new_body = body.replace("https://svitlo-ua.vercel.app/poltava", "https://prosvitlo.pp.ua/poltava")
+        new_body = new_body.replace("https://svitlo-ua.vercel.app", "https://prosvitlo.pp.ua")
+        try:
+            telegram("editMessageText", {
+                "chat_id": PUBLIC_CHANNEL,
+                "message_id": int(message_id),
+                "text": new_body,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            })
+            conn.execute(
+                "UPDATE bot_publications SET body=%s, title=%s WHERE id=%s",
+                (new_body, new_body[:120], publication_id),
+            )
+            updated += 1
+        except Exception as error:
+            failed.append(f"#{message_id}: {str(error)[:180]}")
+    return updated, failed
+
+
 def process_message(update):
     message = update["message"]
     user = message.get("from", {})
@@ -753,6 +789,12 @@ def process_message(update):
         elif text in ("/status", "/health", "/stats", "/errors", "/history"):
             renderers = {"/status": lambda: panel_text(conn), "/health": lambda: health_text(conn), "/stats": lambda: stats_text(conn), "/errors": lambda: errors_text(conn), "/history": lambda: history_text(conn)}
             telegram("sendMessage", {"chat_id": ADMIN_ID, "text": renderers[text](), "parse_mode": "HTML", "reply_markup": menu_keyboard()})
+        elif text == "/fixlinks":
+            updated, failed = replace_old_channel_links(conn)
+            summary = f"Готово: оновлено посилання у {updated} дописах каналу."
+            if failed:
+                summary += "\\nНе вдалося оновити: " + "\\n".join(failed[:10])
+            telegram("sendMessage", {"chat_id": ADMIN_ID, "text": summary})
         elif text == "/help":
             telegram("sendMessage", {"chat_id": ADMIN_ID, "text": config_text(conn), "parse_mode": "HTML", "reply_markup": menu_keyboard()})
         elif text in ("/cancel", "/cancel_draft"):
