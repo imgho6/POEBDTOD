@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 ADMIN_ID = 1234960363
 ADMIN_CHANNEL = "-1003570758649"
 PUBLIC_CHANNEL = "@PoltavaLight"
-SITE_URL = "https://xn--b1asjjg3j.ua/"
+SITE_URL = "https://prosvitlo.pp.ua/"
 KYIV = ZoneInfo("Europe/Kyiv")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 
