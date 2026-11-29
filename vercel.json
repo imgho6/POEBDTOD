@@ -3,7 +3,10 @@
     "api/dispatch.js": {
       "maxDuration": 60
     },
-    "api/telegram-cron.py": {
+    "api/telegram-cron.js": {
+      "maxDuration": 60
+    },
+    "api/telegram-cron-worker.py": {
       "maxDuration": 60
     },
     "api/telegram-admin.py": {
