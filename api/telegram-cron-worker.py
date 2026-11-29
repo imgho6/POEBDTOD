@@ -250,6 +250,29 @@ def run_cycle():
     }
 
 
+def run_fast_forecast():
+    """Швидка публікація прогнозу з уже збереженого кешу, без повного циклу."""
+    started = datetime.now(KYIV)
+    dates = [started.date().isoformat(), (started.date() + timedelta(days=1)).isoformat()]
+    restored = restore_schedule_cache(dates)
+    today_schedule = SCHEDULE_DIR / (dates[0] + ".json")
+    if not today_schedule.exists():
+        raise RuntimeError("Немає кешованого графіка на сьогодні; швидкий прогноз пропущено")
+    admin = load_module("telegram_admin_fast_forecast", "telegram-admin.py")
+    if not module_enabled(admin, "schedules"):
+        return {"ok": True, "skipped": "schedules module disabled", "cacheRestored": restored}
+    call_script("telegram_schedules_fast_forecast", "telegram-schedules.py", ["--status-only"])
+    completed = datetime.now(KYIV)
+    result = {
+        "ok": True,
+        "startedAt": started.isoformat(),
+        "completedAt": completed.isoformat(),
+        "cacheRestored": restored,
+    }
+    bot_db().save_runtime_state("vercel-fast-forecast-heartbeat", result)
+    return result
+
+
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
@@ -276,7 +299,15 @@ class handler(BaseHTTPRequestHandler):
                 if not locked:
                     json_response(self, 202, {"ok": True, "skipped": "another scheduler cycle is still running"})
                     return
-                result = run_cycle()
+                mode = self.headers.get("X-Scheduler-Mode", "full")
+                if mode == "forecast":
+                    result = run_fast_forecast()
+                elif mode == "full":
+                    result = run_cycle()
+                else:
+                    json_response(self, 400, {"ok": False, "error": "Unsupported scheduler mode"})
+                    lock_conn.execute("SELECT pg_advisory_unlock(%s)", (742019261,))
+                    return
                 lock_conn.execute("SELECT pg_advisory_unlock(%s)", (742019261,))
             json_response(self, 200 if result["ok"] else 207, result)
         except Exception as error:
