@@ -1,6 +1,6 @@
 {
   "date": "2026-11-29",
-  "fetchedAt": "2026-11-29T13:27:01.788Z",
+  "fetchedAt": "2026-11-29T16:58:06.209Z",
   "queues": {
     "1.1": [
       "on",
@@ -41,8 +41,8 @@
       "off",
       "off",
       "off",
-      "off",
       "switching",
+      "on",
       "on",
       "on",
       "on",
@@ -92,8 +92,8 @@
       "off",
       "off",
       "off",
-      "off",
       "switching",
+      "on",
       "on",
       "on",
       "on",
@@ -143,8 +143,8 @@
       "off",
       "off",
       "off",
-      "off",
       "switching",
+      "on",
       "on",
       "on",
       "on",
@@ -194,8 +194,8 @@
       "off",
       "off",
       "off",
-      "off",
       "switching",
+      "on",
       "on",
       "on",
       "on",
@@ -245,8 +245,8 @@
       "off",
       "off",
       "off",
-      "off",
       "switching",
+      "on",
       "on",
       "on",
       "on",
@@ -296,8 +296,8 @@
       "off",
       "off",
       "off",
-      "off",
       "switching",
+      "on",
       "on",
       "on",
       "on"
@@ -347,8 +347,8 @@
       "off",
       "off",
       "off",
-      "off",
       "switching",
+      "on",
       "on",
       "on"
     ],
@@ -398,8 +398,8 @@
       "off",
       "off",
       "off",
-      "off",
       "switching",
+      "on",
       "on"
     ],
     "5.1": [
@@ -449,8 +449,8 @@
       "off",
       "off",
       "off",
-      "off",
-      "switching"
+      "switching",
+      "on"
     ],
     "5.2": [
       "on",
@@ -500,7 +500,7 @@
       "off",
       "off",
       "off",
-      "off"
+      "switching"
     ],
     "6.1": [
       "on",
