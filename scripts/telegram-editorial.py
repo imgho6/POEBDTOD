@@ -34,7 +34,7 @@ STATE_PATH = Path(os.environ.get("TELEGRAM_STATE_PATH", str(ROOT / "telegram-sta
 CHANNEL_ID = os.environ.get("TELEGRAM_CHAT_ID", "@PoltavaLight")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 KYIV = ZoneInfo("Europe/Kyiv")
-USER_AGENT = "Mozilla/5.0 (compatible; PoltavaLightBot/1.0; +https://svitlo-ua.vercel.app)"
+USER_AGENT = "Mozilla/5.0 (compatible; PoltavaLightBot/1.0; +https://prosvitlo.pp.ua)"
 
 # Вищий пріоритет мають першоджерела та офіційні установи.
 SOURCES = (
@@ -505,7 +505,7 @@ def maybe_morning(state, now):
         "Доброго ранку! Плануючи день, перевірте графік саме для своєї черги "
         "та збережіть час на заряджання необхідних пристроїв.\n\n"
         "Актуальний розклад для всієї області – на нашому сайті:\n"
-        '<a href="https://svitlo-ua.vercel.app/poltava"><b>Світло.ua · Полтавщина</b></a>\n\n'
+        '<a href="https://prosvitlo.pp.ua/poltava"><b>Світло.ua · Полтавщина</b></a>\n\n'
         "Якщо протягом дня графіки зміняться, повідомимо тут."
     )
     send_message(text)
