@@ -20,7 +20,7 @@ os.environ.setdefault("TELEGRAM_SCHEDULES_DIR", "/tmp/poltava-schedules")
 os.environ.setdefault("TELEGRAM_STATE_PATH", "/tmp/poltava-schedules/telegram-state.json")
 os.environ.setdefault("TELEGRAM_MONITOR_STATE_PATH", "/tmp/poltava-schedules/monitor-state.json")
 os.environ.setdefault("TELEGRAM_CHAT_ID", "@PoltavaLight")
-os.environ.setdefault("TELEGRAM_BOUNDARY_ADVANCE_SECONDS", "900")
+os.environ.setdefault("TELEGRAM_BOUNDARY_ADVANCE_SECONDS", "0")
 os.environ.setdefault("TELEGRAM_SKIP_TESTS", "1")
 KYIV = ZoneInfo("Europe/Kyiv")
 SCHEDULE_DIR = Path(os.environ["TELEGRAM_SCHEDULES_DIR"])
@@ -264,7 +264,20 @@ class handler(BaseHTTPRequestHandler):
             json_response(self, 401, {"ok": False, "error": "Unauthorized"})
             return
         try:
-            result = run_cycle()
+            import psycopg
+            database_url = os.environ.get("NEON_DATABASE_URL", "")
+            if not database_url:
+                raise RuntimeError("NEON_DATABASE_URL is required")
+            with psycopg.connect(database_url, connect_timeout=5) as lock_conn:
+                locked = lock_conn.execute(
+                    "SELECT pg_try_advisory_lock(%s)",
+                    (742019261,),
+                ).fetchone()[0]
+                if not locked:
+                    json_response(self, 202, {"ok": True, "skipped": "another scheduler cycle is still running"})
+                    return
+                result = run_cycle()
+                lock_conn.execute("SELECT pg_advisory_unlock(%s)", (742019261,))
             json_response(self, 200 if result["ok"] else 207, result)
         except Exception as error:
             print("Fatal scheduler error:", traceback.format_exc())
