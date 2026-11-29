@@ -9,11 +9,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 try:
-    from bot_db import record_monitor_check, record_error, connection
+    from bot_db import record_monitor_check, record_error, connection, load_runtime_state, save_runtime_state
 except ImportError:
     connection = None
     def record_monitor_check(*args, **kwargs): return False
     def record_error(*args, **kwargs): return False
+    def load_runtime_state(key, default=None): return default
+    def save_runtime_state(key, value): return False
 
 KYIV = ZoneInfo("Europe/Kyiv")
 ROOT = Path("public/data/schedules")
@@ -50,6 +52,9 @@ def send_alert(message):
 
 
 def load_state():
+    if os.environ.get("VERCEL"):
+        value = load_runtime_state("telegram-monitor", {})
+        return value if isinstance(value, dict) else {}
     try:
         value = json.loads(STATE_PATH.read_text(encoding="utf-8"))
         return value if isinstance(value, dict) else {}
@@ -58,6 +63,9 @@ def load_state():
 
 
 def save_state(state):
+    if os.environ.get("VERCEL"):
+        save_runtime_state("telegram-monitor", state)
+        return
     ROOT.mkdir(parents=True, exist_ok=True)
     STATE_PATH.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
 
