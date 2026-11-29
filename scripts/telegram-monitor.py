@@ -18,8 +18,8 @@ except ImportError:
     def save_runtime_state(key, value): return False
 
 KYIV = ZoneInfo("Europe/Kyiv")
-ROOT = Path("public/data/schedules")
-STATE_PATH = ROOT / "monitor-state.json"
+ROOT = Path(os.environ.get("TELEGRAM_SCHEDULES_DIR", "public/data/schedules"))
+STATE_PATH = Path(os.environ.get("TELEGRAM_MONITOR_STATE_PATH", str(ROOT / "monitor-state.json")) )
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "@PoltavaLight")
 
