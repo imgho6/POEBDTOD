@@ -8,6 +8,9 @@
     },
     "api/telegram-admin.py": {
       "maxDuration": 30
+    },
+    "api/telegram-webhook-setup.py": {
+      "maxDuration": 30
     }
   }
 }
