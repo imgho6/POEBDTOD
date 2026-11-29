@@ -102,6 +102,42 @@ class EditorialFilterTests(unittest.TestCase):
         )
         self.assertFalse(editorial.relevant_post("ukrinform_news", text, "national"))
 
+
+    def test_rejects_pvo_partner_coordination_announcement(self):
+        text = (
+            "Провів зараз селектор з усіма, хто займається комунікацією "
+            "з партнерами щодо протиповітряної оборони. Були конкретні домовленості."
+        )
+        self.assertFalse(editorial.relevant_post("ukrinform_news", text, "national"))
+
+    def test_rejects_security_story_with_energy_only_in_late_body(self):
+        text = (
+            "Провів селектор з партнерами щодо протиповітряної оборони. "
+            "Були конкретні домовленості. Наприкінці обговорили енергетичну безпеку."
+        )
+        self.assertFalse(editorial.relevant_post("ukrinform_news", text, "national"))
+
+    def test_accepts_damage_to_energy_infrastructure_during_attack(self):
+        text = (
+            "Унаслідок атаки пошкоджено об'єкт енергетичної інфраструктури. "
+            "Енергетики відновлюють електропостачання."
+        )
+        self.assertTrue(editorial.relevant_post("ukrinform_news", text, "national"))
+
+    def test_accepts_local_utility_network_accident(self):
+        text = (
+            "У Полтаві через аварію на водогоні тимчасово припинено водопостачання. "
+            "Комунальники проводять ремонтні роботи."
+        )
+        self.assertTrue(editorial.relevant_post("suspilnepoltava", text, "local"))
+
+    def test_rejects_generic_domestic_political_announcement(self):
+        text = (
+            "Провів нараду з керівниками областей щодо внутрішніх питань. "
+            "Були конкретні домовленості та доручення."
+        )
+        self.assertFalse(editorial.relevant_post("ukrinform_news", text, "national"))
+
     def test_similar_leads_are_detected_as_the_same_story(self):
         first = editorial.make_news_lead(
             "На Полтавщині змінять графіки погодинних відключень електроенергії."

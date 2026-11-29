@@ -277,28 +277,99 @@ def article_url(post):
     return get_post_url("", post)
 
 
+# Редакційна політика: лише конкретні внутрішні проблеми, які стосуються
+# енергетики, комунальної інфраструктури та життєзабезпечення.
+ENERGY_NEWS_TERMS = (
+    "енерг", "електроенерг", "електропостач", "електромереж",
+    "відключенн", "знеструм", "світл", "обленерго", "укренерго",
+    "генерац", "потужност", "підстанц", "трансформатор",
+    "газопостач", "газу", "газов", "теплопостач", "опален",
+    "котел", "тепломереж", "тариф", "електричн",
+)
+UTILITY_NEWS_TERMS = (
+    "водопостач", "водоканал", "водогін", "водовідвед",
+    "каналізаці", "смітт", "комунальн послуг", "комунальн підприєм",
+    "аварійн мереж", "інфраструктурн авар",
+)
+DOMESTIC_ISSUE_TERMS = (
+    "аварі", "пошкоджен", "ремонт", "відновлен", "дефіцит",
+    "обмеженн", "підвищенн тариф", "зростанн тариф", "борг за",
+    "заборгован", "перебої", "несправн", "зупин",
+)
+SECURITY_ONLY_TERMS = (
+    "ппо", "протиповітрян", "протиповітряної оборон",
+    "озброєн", "військов", "фронт", "зсу", "дрон", "бпла",
+    "шахед", "ракета", "партнерами щодо оборон", "військової допомог",
+)
+NON_ENERGY_DOMESTIC_EXCLUSIONS = (
+    "поліц", "патрулю", "судитим", "вбивств", "злочин",
+    "пограбув", "затримали", "народил", "немовля", "пологов",
+    "футбол", "спорт", "шоу-бізнес", "зірк",
+)
+
+
+def _has_any_term(text, terms):
+    return any(term in text for term in terms)
+
+
 def classify_news(handle, text, category):
-    """Відсіює службові повідомлення про повітряні тривоги, решту новин не обмежує."""
+    """
+    Пропускає лише новини з чіткою тематикою енергетики або комунальних
+    систем. Тематика має бути в заголовку, щоб випадкова згадка в кінці
+    політичного/військового матеріалу не відкривала шлях до публікації.
+    """
     title, body = news_parts(text)
     if not title:
         return {"relevant": False, "relevance": 0, "importance": 0}
 
-    # Не публікуємо короткі районні статуси на кшталт
-    # «Кременчуцький район – відбій повітряної тривоги».
-    # Це не забороняє звичайні новини, де тривога лише згадується побіжно.
-    alert_status = re.search(
+    title_norm = title.casefold()
+    body_norm = " ".join(body[:3]).casefold()
+    combined = f"{title_norm} {body_norm}"
+
+    if re.search(
         r"(?:повітрян\w*\s+тривог\w*|відбій\s+(?:повітрян\w*\s+)?тривог\w*)",
-        title.casefold(),
-    )
-    if alert_status:
+        title_norm,
+    ):
         return {"relevant": False, "relevance": 0, "importance": 0}
 
-    # Поки не вводимо інші тематичні фільтри: користувач оцінить новини
-    # на практиці й дасть зворотний зв'язок.
-    relevance = 50 if category == "local" else 40
-    importance = 50 if category == "local" else 35
-    return {"relevant": True, "relevance": relevance, "importance": importance}
+    energy_in_title = _has_any_term(title_norm, ENERGY_NEWS_TERMS)
+    utility_in_title = _has_any_term(title_norm, UTILITY_NEWS_TERMS)
+    if not (energy_in_title or utility_in_title):
+        return {"relevant": False, "relevance": 0, "importance": 0}
 
+    if _has_any_term(title_norm, SECURITY_ONLY_TERMS) and not energy_in_title:
+        return {"relevant": False, "relevance": 0, "importance": 0}
+    if _has_any_term(title_norm, NON_ENERGY_DOMESTIC_EXCLUSIONS):
+        return {"relevant": False, "relevance": 0, "importance": 0}
+
+    issue_present = _has_any_term(combined, DOMESTIC_ISSUE_TERMS)
+    if utility_in_title and not energy_in_title and not issue_present:
+        return {"relevant": False, "relevance": 0, "importance": 0}
+
+    local_context = category == "local" or _has_any_term(
+        combined, tuple(term for term in LOCAL_TERMS if len(term) > 4)
+    )
+    national_context = _has_any_term(combined, NATIONAL_SCOPE_TERMS) or category == "national"
+
+    relevance = 90 if energy_in_title else 78
+    if local_context:
+        relevance += 5
+    if not (local_context or national_context):
+        relevance -= 15
+
+    importance = 45
+    if _has_any_term(combined, ("аварі", "знеструм", "відключенн", "дефіцит", "пошкоджен")):
+        importance += 20
+    if _has_any_term(combined, ("тисяч", "десятки тисяч", "кілька област", "по всій країн")):
+        importance += 10
+    if _has_any_term(combined, ("відновлен", "ремонт", "бригада", "усунули")):
+        importance += 5
+
+    return {
+        "relevant": True,
+        "relevance": min(relevance, 100),
+        "importance": min(importance, 100),
+    }
 def relevant_post(handle, text, category):
     return classify_news(handle, text, category)["relevant"]
 
