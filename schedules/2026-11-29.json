@@ -1,6 +1,6 @@
 {
   "date": "2026-11-29",
-  "fetchedAt": "2026-11-29T05:38:27.442Z",
+  "fetchedAt": "2026-11-29T06:24:21.842Z",
   "queues": {
     "1.1": [
       "on",
@@ -371,7 +371,7 @@
       "on",
       "on",
       "off",
-      "switching",
+      "on",
       "on",
       "off",
       "off",
@@ -472,7 +472,7 @@
       "on",
       "on",
       "on",
-      "on",
+      "off",
       "off",
       "off",
       "off",
