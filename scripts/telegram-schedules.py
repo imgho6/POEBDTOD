@@ -21,7 +21,7 @@ except ImportError:
     def load_runtime_state(key, default=None): return default
     def save_runtime_state(key, value): return False
 
-ROOT = Path("public/data/schedules")
+ROOT = Path(os.environ.get("TELEGRAM_SCHEDULES_DIR", "public/data/schedules"))
 STATE_PATH = Path(os.environ.get("TELEGRAM_STATE_PATH", str(ROOT / "telegram-state.json")))
 CHANNEL_ID = os.environ.get("TELEGRAM_CHAT_ID", "@PoltavaLight")
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
