@@ -183,15 +183,9 @@ def run_cycle():
     else:
         results["schedule_publish"] = "skipped"
 
-    try:
-        if module_enabled(admin, "schedules"):
-            call_script("telegram_schedules_status", "telegram-schedules.py", ["--status-only"])
-            results["status_forecast"] = "success"
-        else:
-            results["status_forecast"] = "skipped"
-    except Exception as error:
-        results["status_forecast"] = "failure"
-        print("Half-hour forecast failed:", str(error))
+    # Half-hour forecasts run in a separate worker with an independent lock.
+    # Do not run them here: refresh/news/monitor work must never delay publication.
+    results["status_forecast"] = "delegated"
 
     try:
         if module_enabled(admin, "news"):
@@ -261,7 +255,15 @@ def run_fast_forecast():
     admin = load_module("telegram_admin_fast_forecast", "telegram-admin.py")
     if not module_enabled(admin, "schedules"):
         return {"ok": True, "skipped": "schedules module disabled", "cacheRestored": restored}
-    call_script("telegram_schedules_fast_forecast", "telegram-schedules.py", ["--status-only"])
+    previous_status_state = os.environ.get("TELEGRAM_STATUS_ONLY_STATE")
+    os.environ["TELEGRAM_STATUS_ONLY_STATE"] = "1"
+    try:
+        call_script("telegram_schedules_fast_forecast", "telegram-schedules.py", ["--status-only"])
+    finally:
+        if previous_status_state is None:
+            os.environ.pop("TELEGRAM_STATUS_ONLY_STATE", None)
+        else:
+            os.environ["TELEGRAM_STATUS_ONLY_STATE"] = previous_status_state
     completed = datetime.now(KYIV)
     result = {
         "ok": True,
@@ -287,6 +289,13 @@ class handler(BaseHTTPRequestHandler):
             json_response(self, 401, {"ok": False, "error": "Unauthorized"})
             return
         try:
+            mode = self.headers.get("X-Scheduler-Mode", "full")
+            lock_keys = {"full": 742019261, "forecast": 742019262}
+            lock_key = lock_keys.get(mode)
+            if lock_key is None:
+                json_response(self, 400, {"ok": False, "error": "Unsupported scheduler mode"})
+                return
+
             import psycopg
             database_url = os.environ.get("NEON_DATABASE_URL", "")
             if not database_url:
@@ -294,21 +303,20 @@ class handler(BaseHTTPRequestHandler):
             with psycopg.connect(database_url, connect_timeout=5) as lock_conn:
                 locked = lock_conn.execute(
                     "SELECT pg_try_advisory_lock(%s)",
-                    (742019261,),
+                    (lock_key,),
                 ).fetchone()[0]
                 if not locked:
-                    json_response(self, 202, {"ok": True, "skipped": "another scheduler cycle is still running"})
+                    json_response(self, 202, {
+                        "ok": True,
+                        "mode": mode,
+                        "skipped": "another run of this mode is still running",
+                    })
                     return
-                mode = self.headers.get("X-Scheduler-Mode", "full")
-                if mode == "forecast":
-                    result = run_fast_forecast()
-                elif mode == "full":
-                    result = run_cycle()
-                else:
-                    json_response(self, 400, {"ok": False, "error": "Unsupported scheduler mode"})
-                    lock_conn.execute("SELECT pg_advisory_unlock(%s)", (742019261,))
-                    return
-                lock_conn.execute("SELECT pg_advisory_unlock(%s)", (742019261,))
+
+                try:
+                    result = run_fast_forecast() if mode == "forecast" else run_cycle()
+                finally:
+                    lock_conn.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
             json_response(self, 200 if result["ok"] else 207, result)
         except Exception as error:
             print("Fatal scheduler error:", traceback.format_exc())

@@ -28,20 +28,33 @@ export default async function handler(req, res) {
     return res.status(401).json({ ok: false, error: "Unauthorized" });
   }
 
-  const task = fetch(workerUrl, {
+  const startWorker = (mode, timeoutMs) => fetch(workerUrl, {
     method: "POST",
-    headers: { Authorization: `Bearer ${secret}` },
-    signal: AbortSignal.timeout(65_000),
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      "X-Scheduler-Mode": mode,
+    },
+    signal: AbortSignal.timeout(timeoutMs),
   }).then(async (response) => {
     const body = await response.text();
-    if (!response.ok) console.error("Telegram scheduler worker failed", response.status, body.slice(0, 2000));
-    else console.log("Telegram scheduler worker completed", response.status, body.slice(0, 2000));
-  }).catch((error) => console.error("Telegram scheduler worker request failed", error));
+    const label = mode === "forecast" ? "Telegram fast forecast worker" : "Telegram scheduler worker";
+    if (!response.ok) console.error(label + " failed", response.status, body.slice(0, 2000));
+    else console.log(label + " completed", response.status, body.slice(0, 2000));
+  }).catch((error) => {
+    const label = mode === "forecast" ? "Telegram fast forecast worker" : "Telegram scheduler worker";
+    console.error(label + " request failed", error);
+  });
 
-  waitUntil(task);
+  // Start the cached half-hour forecast first. It has its own Postgres lock
+  // and state key, so the longer refresh/news/monitor cycle cannot delay it.
+  const forecastTask = startWorker("forecast", 55_000);
+  const fullTask = startWorker("full", 65_000);
+  waitUntil(Promise.all([forecastTask, fullTask]));
+
   return res.status(202).json({
     ok: true,
     accepted: true,
-    message: "Scheduler cycle accepted; check the Neon heartbeat for completion.",
+    tasks: ["half_hour_forecast", "full_scheduler"],
+    message: "Forecast and background scheduler accepted independently.",
   });
 }

@@ -51,6 +51,18 @@ def font(size, bold=False):
 
 def load_state():
     if os.environ.get("VERCEL"):
+        if os.environ.get("TELEGRAM_STATUS_ONLY_STATE") == "1":
+            # Keep forecast deduplication/history separate from schedule-change
+            # state so the two independent workers cannot overwrite each other.
+            value = load_runtime_state("telegram-schedules-status", None)
+            if isinstance(value, dict):
+                return value
+            legacy = load_runtime_state("telegram-schedules", {})
+            if not isinstance(legacy, dict):
+                return {}
+            keys = ("statusMessages", "statusMessageIds", "statusCleanup", "telegramTests")
+            return {key: legacy[key] for key in keys if key in legacy}
+
         value = load_runtime_state("telegram-schedules", {"entries": {}})
         return value if isinstance(value, dict) else {"entries": {}}
     try:
@@ -61,7 +73,12 @@ def load_state():
 
 def save_state(state):
     if os.environ.get("VERCEL"):
-        save_runtime_state("telegram-schedules", state)
+        state_key = (
+            "telegram-schedules-status"
+            if os.environ.get("TELEGRAM_STATUS_ONLY_STATE") == "1"
+            else "telegram-schedules"
+        )
+        save_runtime_state(state_key, state)
         return
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
     STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
