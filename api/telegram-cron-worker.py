@@ -244,32 +244,46 @@ def run_cycle():
     }
 
 
+def forecast_boundary_wait_seconds(now, max_wait_seconds=46):
+    """Return 0 for a recent boundary, a short wait for a pre-trigger, or None."""
+    seconds_into_half_hour = (
+        (now.minute % 30) * 60 + now.second + now.microsecond / 1_000_000
+    )
+    # The :00/:30 invocation is a safety net if the :29/:59 pre-trigger misses.
+    if seconds_into_half_hour <= 59:
+        return 0
+
+    seconds_until_boundary = 1800 - seconds_into_half_hour
+    return seconds_until_boundary if seconds_until_boundary <= max_wait_seconds else None
+
+
 def wait_for_forecast_boundary():
     """
     Align the fast worker to the next :00/:30 boundary.
 
-    Cron-job.org invokes once per minute. A request during :29 or :59 can
-    wait a short time so publication happens on the boundary instead of
-    after the full scheduler finishes. Calls just after the boundary are
-    accepted as a fallback; unrelated minute calls are skipped.
+    Cron-job.org invokes once per minute. The :29/:59 invocation can wait
+    briefly for the boundary; the :00/:30 invocation is the fallback.
     """
     now = datetime.now(KYIV)
-    seconds_into_half_hour = (
-        (now.minute % 30) * 60 + now.second + now.microsecond / 1_000_000
-    )
-
-    # Fallback for a missed pre-trigger: allow the first 50 seconds after
-    # the boundary, but never let a stale invocation publish a later slot.
-    if seconds_into_half_hour <= 50:
+    wait_seconds = forecast_boundary_wait_seconds(now)
+    if wait_seconds == 0:
+        seconds_into_half_hour = (
+            (now.minute % 30) * 60 + now.second + now.microsecond / 1_000_000
+        )
         print(
             f"Fast forecast dispatch: {seconds_into_half_hour:.1f} s after "
             "the half-hour boundary; publishing immediately."
         )
         return now
 
-    seconds_until_boundary = 1800 - seconds_into_half_hour
-    max_wait_seconds = 44
-    if seconds_until_boundary <= max_wait_seconds:
+    if wait_seconds is not None:
+        seconds_until_boundary = wait_seconds
+    else:
+        seconds_until_boundary = 1800 - (
+            (now.minute % 30) * 60 + now.second + now.microsecond / 1_000_000
+        )
+    max_wait_seconds = 46
+    if wait_seconds is not None:
         print(
             f"Fast forecast dispatch: waiting {seconds_until_boundary:.1f} s "
             "for the next :00/:30 boundary."
