@@ -793,7 +793,7 @@ def process_message(update):
             updated, failed = replace_old_channel_links(conn)
             summary = f"Готово: оновлено посилання у {updated} дописах каналу."
             if failed:
-                summary += "\\nНе вдалося оновити: " + "\\n".join(failed[:10])
+                summary += "\nНе вдалося оновити: " + "\n".join(failed[:10])
             telegram("sendMessage", {"chat_id": ADMIN_ID, "text": summary})
         elif text == "/help":
             telegram("sendMessage", {"chat_id": ADMIN_ID, "text": config_text(conn), "parse_mode": "HTML", "reply_markup": menu_keyboard()})
