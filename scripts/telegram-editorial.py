@@ -20,12 +20,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 try:
-    from bot_db import load_news_state, save_news_state, record_publication, record_error
+    from bot_db import load_news_state, save_news_state, record_publication, record_error, load_runtime_state, save_runtime_state
 except ImportError:
     def load_news_state(): return None
     def save_news_state(value): return False
     def record_publication(*args, **kwargs): return False
     def record_error(*args, **kwargs): return False
+    def load_runtime_state(key, default=None): return default
+    def save_runtime_state(key, value): return False
 
 ROOT = Path("public/data/schedules")
 STATE_PATH = Path(os.environ.get("TELEGRAM_STATE_PATH", str(ROOT / "telegram-state.json")))
@@ -101,11 +103,15 @@ VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
 
 
 def load_state():
-    try:
-        value = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        state = value if isinstance(value, dict) else {"entries": {}}
-    except (OSError, json.JSONDecodeError):
-        state = {"entries": {}}
+    if os.environ.get("VERCEL"):
+        state = load_runtime_state("telegram-editorial", {"entries": {}})
+        state = state if isinstance(state, dict) else {"entries": {}}
+    else:
+        try:
+            value = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            state = value if isinstance(value, dict) else {"entries": {}}
+        except (OSError, json.JSONDecodeError):
+            state = {"entries": {}}
     database_state = load_news_state()
     if isinstance(database_state, dict):
         state["editorial"] = database_state
@@ -113,11 +119,14 @@ def load_state():
 
 
 def save_state(state):
-    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    STATE_PATH.write_text(
-        json.dumps(state, ensure_ascii=False, separators=(",", ":")),
-        encoding="utf-8",
-    )
+    if os.environ.get("VERCEL"):
+        save_runtime_state("telegram-editorial", state)
+    else:
+        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        STATE_PATH.write_text(
+            json.dumps(state, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
     save_news_state(state.get("editorial", {}))
 
 
