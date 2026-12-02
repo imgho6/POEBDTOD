@@ -118,28 +118,110 @@ def restore_schedule_cache(dates):
     return restored
 
 
-def refresh_schedules(dates):
-    url = urllib.parse.urlsplit(UPSTREAM)
-    query = urllib.parse.parse_qsl(url.query, keep_blank_values=True)
+PARSER_API = "https://parsing-energo.vercel.app/api/schedules/poltava"
+
+
+def fetch_json(url, label, timeout=18):
+    parsed = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
     query.append(("_cacheBust", str(int(time.time() * 1000))))
-    request_url = urllib.parse.urlunsplit((url.scheme, url.netloc, url.path, urllib.parse.urlencode(query), url.fragment))
+    request_url = urllib.parse.urlunsplit((
+        parsed.scheme, parsed.netloc, parsed.path,
+        urllib.parse.urlencode(query), parsed.fragment
+    ))
     request = urllib.request.Request(
         request_url,
-        headers={"User-Agent": "PoltavaLight-Vercel/1.0", "Cache-Control": "no-cache", "Pragma": "no-cache"},
+        headers={
+            "User-Agent": "PoltavaLight-Vercel/1.0",
+            "Cache-Control": "no-cache, no-store",
+            "Pragma": "no-cache",
+        },
     )
-    with urllib.request.urlopen(request, timeout=18) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(label + " did not return a JSON object")
+    return payload
+
+
+def convert_parser_payload(payload, date_key):
+    if payload.get("regionSlug") != "poltava":
+        raise ValueError("Parser returned an unexpected region")
+    if payload.get("dateLabel") != date_key:
+        raise ValueError(
+            "Parser schedule date mismatch: expected " + date_key
+            + ", received " + str(payload.get("dateLabel"))
+        )
+    if payload.get("emergency"):
+        raise ValueError("Parser reports emergency shutdowns; refusing to publish this as a planned schedule")
+
+    source_queues = payload.get("queues")
+    if not isinstance(source_queues, dict):
+        raise ValueError("Parser response has no queues object")
+
+    queues = {}
+    for group in range(1, 7):
+        for sub in (1, 2):
+            name = f"{group}.{sub}"
+            source = source_queues.get("GPV" + name)
+            if not isinstance(source, dict):
+                raise ValueError("Parser response is missing queue " + name)
+            slots = []
+            for hour in range(1, 25):
+                value = source.get(str(hour))
+                previous = source.get(str(hour - 1)) if hour > 1 else None
+                slots.extend(expand_hour(value, previous))
+            if len(slots) != 48:
+                raise ValueError("Parser returned an invalid slot count for " + name)
+            queues[name] = slots
+
+    return {
+        "date": date_key,
+        "fetchedAt": payload.get("fetchedAt") or datetime.now(KYIV).isoformat(),
+        "queues": queues,
+        "source": "parsing-energo",
+    }
+
+
+def refresh_schedules(dates):
     updated = 0
-    for date_key in dates:
-        try:
-            persist_schedule(convert_payload(payload, date_key))
-            updated += 1
-        except ValueError as error:
-            print("Schedule unavailable:", str(error))
-            bot_db().delete_runtime_state("schedule:" + date_key)
-            (SCHEDULE_DIR / (date_key + ".json")).unlink(missing_ok=True)
+    legacy_payload = None
+
+    for index, date_key in enumerate(dates):
+        schedule = None
+
+        # The central parser is the primary source for today's Poltava schedule.
+        # Its public API currently exposes only the current day, not tomorrow.
+        if index == 0:
+            try:
+                parser_payload = fetch_json(PARSER_API, "parsing-energo", timeout=12)
+                schedule = convert_parser_payload(parser_payload, date_key)
+                print(
+                    "Schedule " + date_key + " loaded from parsing-energo"
+                    + " (source kind: " + str(parser_payload.get("sourceKind", "unknown")) + ")"
+                )
+            except Exception as error:
+                print("parsing-energo unavailable or invalid; using legacy fallback:", str(error))
+
+        # Keep the existing OE_OUTAGE_DATA feed as a temporary fallback and
+        # as the source for tomorrow until the parser API exposes future dates.
+        if schedule is None:
+            try:
+                if legacy_payload is None:
+                    legacy_payload = fetch_json(UPSTREAM, "OE_OUTAGE_DATA")
+                schedule = convert_payload(legacy_payload, date_key)
+                print("Schedule " + date_key + " loaded from OE_OUTAGE_DATA fallback")
+            except Exception as error:
+                print("Schedule unavailable:", str(error))
+                bot_db().delete_runtime_state("schedule:" + date_key)
+                (SCHEDULE_DIR / (date_key + ".json")).unlink(missing_ok=True)
+                continue
+
+        persist_schedule(schedule)
+        updated += 1
+
     if not updated:
-        raise RuntimeError("Upstream returned no valid schedules for today or tomorrow")
+        raise RuntimeError("Neither parsing-energo nor the legacy schedule feed returned valid data")
     return updated
 
 
